@@ -564,6 +564,40 @@ setInterval(() => {                                   // عدّى نص اللي�
   if (!S.me || !syncToday()) return;
   if (S.screen && !S.dirty && !S.screen.startsWith("inv:") && S.screen !== "vch:new") go(S.screen, true);
 }, 60000);
+/* ===================== تحديث تلقائي كل 10 دقايق =====================
+   الشاشة اللي قدامك بتتحدّث لوحدها كل 10 دقايق (علشان اللي اتسجل من الجهاز التاني أو الموبايل يبان)،
+   بس من غير ما يضيع أي حاجة بتكتبها: لو فيه فاتورة/سند/شيكارة بتتكتب، أو أصناف في الكاشير، أو نافذة مفتوحة،
+   أو انت لسه كاتب/دايس من أقل من دقيقة — بيستنى ويحاول تاني بعد شوية. */
+const AUTO_EVERY = 10 * 60 * 1000, AUTO_IDLE = 60 * 1000;
+let LAST_ACT = Date.now();
+["keydown", "pointerdown", "wheel", "touchstart", "input"].forEach((ev) => document.addEventListener(ev, () => { LAST_ACT = Date.now(); }, { capture: true, passive: true }));
+document.addEventListener("input", (e) => {                      // كتبت في خانة جوه الشاشة (مش تاريخ أو اختيار) = متحدّثهاش لحد ما تسيبها
+  const t = e.target, scr = $("#screen");
+  if (!scr || !t || !scr.contains(t)) return;
+  if (t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && !/^(date|month|checkbox|radio|range)$/.test(t.type))) S.touched = true;
+}, true);
+function autoRefreshOk() {
+  if (!S.me || !S.screen || !$("#screen")) return false;
+  if (document.visibilityState === "hidden") return false;
+  if (MODALS > 0 || document.querySelector(".modal-wrap")) return false;
+  if (Date.now() - LAST_ACT < AUTO_IDLE) return false;
+  if (isForm(S.screen) && (S.dirty || (S.screen === "vch:new" && S.voucherEdit))) return false;
+  if ([...document.querySelectorAll("#screen button")].some((b) => b.offsetParent && /إلغاء التعديل/.test(b.textContent))) return false;   // فيه حاجة بتتعدّل
+  if (S.screen === "home") return ![...document.querySelectorAll("#screen .qs-in")].some((i) => i.value.trim());   // الكاشير: فيه أصناف متكتبة؟ استنى
+  return !S.touched;                                              // كتبت حاجة في الشاشة (فاتورة/بحث/إعدادات) = استنى لحد ما تسيبها
+}
+async function autoRefresh() {
+  if (!S.autoAt) S.autoAt = Date.now();
+  if (Date.now() - S.autoAt < AUTO_EVERY || !autoRefreshOk()) return;
+  const scrolls = [];
+  [document.scrollingElement, document.body, $(".main"), $("#screen")].forEach((el) => { if (el && (el.scrollTop || el.scrollLeft)) scrolls.push([el, el.scrollTop, el.scrollLeft]); });
+  const key = S.screen;
+  try { await go(key, true); } catch (_) {}
+  if (S.screen === key) scrolls.forEach(([el, t, l]) => { el.scrollTop = t; el.scrollLeft = l; });
+  try { loadTodayBar(); loadExpected(); loadReqCount(); } catch (_) {}
+}
+setInterval(autoRefresh, 30 * 1000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") setTimeout(autoRefresh, 1500); });
 function rollIfNewDay() { if (S.me && syncToday() && S.screen && !S.dirty && !S.screen.startsWith("inv:") && S.screen !== "vch:new") go(S.screen, true); }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") rollIfNewDay(); });
 window.addEventListener("focus", rollIfNewDay);
@@ -591,7 +625,7 @@ async function go(key, force, fromBack) {
   if (!force && S.dirty && (S.screen.startsWith("inv:") || S.screen === "vch:new") && !(await confirmBox("الفاتورة اللي مفتوحة فيها أصناف ولسه ماتحفظتش. تسيبها وتفتح الشاشة التانية؟\n(هتلاقيها زي ما هي لما ترجع)"))) return;
   if (!fromBack && S.screen && S.screen !== key) pushHist();          // زرار الرجوع: الشاشة اللي سايبها بتتحفظ زي ما هي
   if (S.screen && S.screen !== key) resetDates(S.screen);           // الشاشة اللي سبتها: ترجع لتواريخها الافتراضية لما ترجعلها
-  S.screen = key;
+  S.screen = key; S.autoAt = Date.now(); S.touched = false;   // التحديث التلقائي: العدّاد يبدأ من أول ما الشاشة تفتح
   markScreen(key);
   const box = $("#screen");
   if ($("#pagebar")) $("#pagebar").replaceChildren();
